@@ -16,14 +16,15 @@
     </script>
 
     <style>
-        body { margin: 0; padding: 0; display: flex; flex-direction: column; height: 100vh; font-family: sans-serif; overflow: hidden; }
+        body { margin: 0; padding: 0; display: flex; flex-direction: column; height: 100vh; height: 100dvh; font-family: 'Helvetica Neue', Arial, 'Hiragino Kaku Gothic ProN', 'Meiryo', sans-serif; overflow: hidden; }
 
-        #controls { padding: 7px 10px; background: #f8f9fa; display: flex; gap: 6px; align-items: center; z-index: 1000; border-bottom: 1px solid #ccc; flex-wrap: wrap; font-size: 13px; }
+        #controls { padding: 7px 10px; background: #f8f9fa; display: flex; gap: 6px; align-items: center; z-index: 1000; border-bottom: 1px solid #ccc; flex-wrap: wrap; font-size: 13px; flex-shrink: 0; }
         .ctrl-group { display: inline-flex; align-items: center; gap: 4px; }
         .divider { color: #bbb; user-select: none; }
 
-        #main-container { display: flex; flex-direction: column; flex-grow: 1; min-height: 0; }
-        #map { flex-grow: 1; width: 100%; min-height: 45%; cursor: grab; }
+        #main-container { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+        #map-wrap { position: relative; flex: 1; width: 100%; min-height: 45%; display: flex; }
+        #map { flex-grow: 1; width: 100%; height: 100%; cursor: grab; }
 
         #chart-container {
             height: 265px; width: 100%; background: #fff; border-top: 2px solid #ccc; box-sizing: border-box; padding: 8px 12px; display: flex; flex-direction: column; flex-shrink: 0;
@@ -47,8 +48,64 @@
         .btn-teal { background-color: #20c997; } .btn-teal:hover { background-color: #1aa179; }
         button:disabled { background-color: #ccc; cursor: not-allowed; }
 
-        select, input[type="text"], input[type="number"] { padding: 4px 5px; font-size: 12.5px; border: 1px solid #ccc; border-radius: 4px; }
+        select, input[type="text"], input[type="number"] { padding: 4px 5px; font-size: 12.5px; border: 1px solid #ccc; border-radius: 4px; font-family: inherit; }
         input[type="number"] { width: 42px; text-align: right; }
+        #locationSearchInput { width: 165px; }
+
+        /* 地名検索の複数候補選択パネル */
+        #searchCandidatesPanel {
+            display: none;
+            position: absolute;
+            top: 10px;
+            left: 52px;
+            z-index: 1500;
+            max-width: min(460px, calc(100vw - 110px));
+            background: rgba(255, 255, 255, 0.96);
+            border: 2px solid #6f42c1;
+            border-radius: 8px;
+            padding: 7px 10px;
+            box-shadow: 0 3px 10px rgba(0,0,0,0.22);
+            font-size: 11.5px;
+            color: #222;
+        }
+        .cand-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-weight: bold;
+            color: #59339d;
+            margin-bottom: 5px;
+            gap: 8px;
+        }
+        .cand-close {
+            cursor: pointer;
+            font-size: 14px;
+            color: #888;
+            padding: 0 4px;
+        }
+        .cand-close:hover { color: #333; }
+        .cand-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+            max-height: 115px;
+            overflow-y: auto;
+        }
+        .cand-chip {
+            background: #f3e8ff;
+            color: #4c1d95;
+            border: 1px solid #c4b5fd;
+            border-radius: 12px;
+            padding: 3px 8px;
+            font-size: 11px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: background-color 0.15s;
+        }
+        .cand-chip:hover, .cand-chip.active {
+            background: #6f42c1;
+            color: #fff;
+        }
 
         .mode-active { border: 2px solid #8b0000; box-shadow: 0 0 8px rgba(211,47,47,0.8); background-color: #b71c1c; }
         .mid-active { border: 2px solid #3c1e70; box-shadow: 0 0 8px rgba(111,66,193,0.8); background-color: #4c2889; }
@@ -78,7 +135,7 @@
 <body>
 
 <div id="controls">
-    <span style="font-weight: bold; color: #333; font-size: 14px;">架線計画v0.2</span>
+    <span style="font-weight: bold; color: #333; font-size: 14px;">架線計画v0.3</span>
 
     <select id="prefSelect" onchange="changePref()">
         <option value="43.064,141.347">北海道</option>
@@ -130,9 +187,10 @@
         <option value="26.212,127.681">沖縄県</option>
     </select>
 
+    <!-- ハイブリッド検索（地名・緯度経度・GoogleマップURL対応） -->
     <div class="ctrl-group">
-        <input type="text" id="latLonInput" placeholder="緯度, 経度" style="width: 105px;">
-        <button class="btn-gray" onclick="jumpToCoordinates()">移動</button>
+        <input type="text" id="locationSearchInput" placeholder="地名 または 緯度,経度" title="例: 福井県大野市 / 印旛沼 / 36.065, 136.221 / GoogleマップURL" onkeypress="handleLocationSearchEnter(event)">
+        <button id="btnLocationSearch" class="btn-indigo" onclick="searchLocation()">🔍 検索</button>
     </div>
 
     <span class="divider">|</span>
@@ -174,7 +232,16 @@
 </div>
 
 <div id="main-container">
-    <div id="map"></div>
+    <div id="map-wrap">
+        <div id="searchCandidatesPanel">
+            <div class="cand-header">
+                <span id="searchCandTitle">📍 検索候補</span>
+                <span class="cand-close" onclick="closeSearchCandidates()">✕</span>
+            </div>
+            <div id="searchCandList" class="cand-list"></div>
+        </div>
+        <div id="map"></div>
+    </div>
     <div id="chart-container">
         <div id="chart-header">
             <span>📉 架線縦断図（地盤断面・荷重軌跡）</span>
@@ -226,6 +293,191 @@
     }
     map.on('move', updateFrame);
     updateFrame();
+
+    // ==========================================
+    // APIキー不要 ハイブリッド検索（緯度経度・GoogleマップURL ／ 国土地理院＋OSM地名検索）
+    // ==========================================
+    let searchMarker = null;
+    let lastSearchCandidates = [];
+
+    function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    function normalizeForCoords(str) {
+        return str
+            .replace(/[０-９]/g, s => String.fromCharCode(s.charCodeAt(0) - 0xFEE0))
+            .replace(/[．。]/g, '.')
+            .replace(/[，、]/g, ',')
+            .replace(/[－ー―]/g, '-')
+            .replace(/[＋]/g, '+')
+            .replace(/[：]/g, ':')
+            .replace(/\u3000/g, ' ')
+            .trim();
+    }
+
+    function isValidLatLon(lat, lon) {
+        return !isNaN(lat) && !isNaN(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+    }
+
+    function parseCoordinatesInput(raw) {
+        const s = normalizeForCoords(raw);
+
+        // 1. GoogleマップURL内のピン座標 (!3dLAT!4dLON)
+        const mBang = s.match(/!3d([+-]?\d+\.\d+)!4d([+-]?\d+\.\d+)/);
+        if (mBang) {
+            const lat = parseFloat(mBang[1]), lon = parseFloat(mBang[2]);
+            if (isValidLatLon(lat, lon)) return { lat, lon, label: `指定座標 (${lat.toFixed(5)}, ${lon.toFixed(5)})` };
+        }
+
+        // 2. GoogleマップURL内の画面中心 (@LAT,LON) またはクエリ (?q=LAT,LON / ll=LAT,LON)
+        const mUrl = s.match(/@([+-]?\d+\.\d+),([+-]?\d+\.\d+)/) ||
+                     s.match(/[?&](?:q|ll|query|center)=([+-]?\d+\.\d+)(?:,|%2C|\+| )+([+-]?\d+\.\d+)/i);
+        if (mUrl) {
+            const lat = parseFloat(mUrl[1]), lon = parseFloat(mUrl[2]);
+            if (isValidLatLon(lat, lon)) return { lat, lon, label: `指定座標 (${lat.toFixed(5)}, ${lon.toFixed(5)})` };
+        }
+
+        // 3. ラベル付き表記（例: 緯度:36.065, 経度:136.221）
+        const mLabeled = s.match(/緯度[:\s]*([+-]?\d+(?:\.\d+)?)[\s,/]*経度[:\s]*([+-]?\d+(?:\.\d+)?)/);
+        if (mLabeled) {
+            const lat = parseFloat(mLabeled[1]), lon = parseFloat(mLabeled[2]);
+            if (isValidLatLon(lat, lon)) return { lat, lon, label: `指定座標 (${lat.toFixed(5)}, ${lon.toFixed(5)})` };
+        }
+
+        // 4. 純粋な「緯度, 経度」または「緯度 経度」
+        const mPair = s.match(/^\(?([+-]?\d{1,3}\.\d+)\s*[,/\s]+\s*([+-]?\d{1,3}\.\d+)\)?$/);
+        if (mPair) {
+            const lat = parseFloat(mPair[1]), lon = parseFloat(mPair[2]);
+            if (isValidLatLon(lat, lon)) return { lat, lon, label: `指定座標 (${lat.toFixed(5)}, ${lon.toFixed(5)})` };
+        }
+
+        return null;
+    }
+
+    function moveToSearchPoint(lat, lon, label, zoomLevel = 15) {
+        map.setView([lat, lon], zoomLevel);
+        if (searchMarker) map.removeLayer(searchMarker);
+        searchMarker = L.circleMarker([lat, lon], {
+            radius: 7,
+            color: '#6f42c1',
+            weight: 2.5,
+            fillColor: '#a855f7',
+            fillOpacity: 0.55
+        }).addTo(map).bindPopup(`<strong>📍 ${escapeHtml(label)}</strong><br><span style="font-size:11px; color:#555;">${lat.toFixed(5)}, ${lon.toFixed(5)}</span>`).openPopup();
+    }
+
+    function closeSearchCandidates() {
+        document.getElementById('searchCandidatesPanel').style.display = 'none';
+    }
+
+    function renderSearchCandidates(candidates, activeIdx) {
+        const panel = document.getElementById('searchCandidatesPanel');
+        const listEl = document.getElementById('searchCandList');
+        const titleEl = document.getElementById('searchCandTitle');
+        if (!candidates || candidates.length <= 1) {
+            panel.style.display = 'none';
+            return;
+        }
+        titleEl.innerText = `📍 検索候補（${candidates.length}件・タップで移動）`;
+        listEl.innerHTML = candidates.map((c, idx) => {
+            const cls = idx === activeIdx ? 'cand-chip active' : 'cand-chip';
+            return `<span class="${cls}" onclick="selectSearchCandidate(${idx})">${escapeHtml(c.shortTitle)}</span>`;
+        }).join('');
+        panel.style.display = 'block';
+    }
+
+    function selectSearchCandidate(idx) {
+        const item = lastSearchCandidates[idx];
+        if (!item) return;
+        moveToSearchPoint(item.lat, item.lon, item.title, item.zoom || 15);
+        renderSearchCandidates(lastSearchCandidates, idx);
+    }
+
+    async function searchLocation() {
+        const inputEl = document.getElementById('locationSearchInput');
+        const query = inputEl.value.trim();
+        if (!query) {
+            alert("地名（例: 福井県大野市）または 緯度,経度（例: 36.065, 136.221）を入力してください。");
+            return;
+        }
+
+        closeSearchCandidates();
+
+        // 1. 緯度経度・GoogleマップURLとして解釈
+        const parsedCoord = parseCoordinatesInput(query);
+        if (parsedCoord) {
+            lastSearchCandidates = [];
+            moveToSearchPoint(parsedCoord.lat, parsedCoord.lon, parsedCoord.label, 15);
+            return;
+        }
+
+        // 2. 地名検索（国土地理院 住所検索API → OSM Nominatimフォールバック）
+        const btn = document.getElementById('btnLocationSearch');
+        btn.innerText = "⏳";
+        btn.disabled = true;
+
+        try {
+            let candidates = [];
+
+            try {
+                const gsiRes = await fetch(`https://msearch.gsi.go.jp/address-search/AddressSearch?q=${encodeURIComponent(query)}`);
+                if (gsiRes.ok) {
+                    const gsiData = await gsiRes.json();
+                    if (Array.isArray(gsiData) && gsiData.length > 0) {
+                        candidates = gsiData.slice(0, 8).map(f => {
+                            const lon = f.geometry.coordinates[0];
+                            const lat = f.geometry.coordinates[1];
+                            const title = (f.properties && f.properties.title) ? f.properties.title : query;
+                            return { lat, lon, title, shortTitle: title, zoom: 15 };
+                        });
+                    }
+                }
+            } catch (e) {
+                console.warn("国土地理院API検索エラー:", e);
+            }
+
+            if (candidates.length === 0) {
+                const nomRes = await fetch(`https://nominatim.openstreetmap.org/search?format=json&countrycodes=jp&accept-language=ja&limit=6&q=${encodeURIComponent(query)}`);
+                if (nomRes.ok) {
+                    const nomData = await nomRes.json();
+                    if (Array.isArray(nomData) && nomData.length > 0) {
+                        candidates = nomData.map(item => {
+                            const full = item.display_name || query;
+                            const shortTitle = full.split(',')[0] + (full.split(',')[1] ? ` (${full.split(',')[1].trim()})` : '');
+                            return {
+                                lat: parseFloat(item.lat),
+                                lon: parseFloat(item.lon),
+                                title: full,
+                                shortTitle: shortTitle,
+                                zoom: 15
+                            };
+                        });
+                    }
+                }
+            }
+
+            if (candidates.length === 0) {
+                alert(`「${query}」に該当する場所が見つかりませんでした。\n都道府県名を付けるか、緯度,経度（例: 36.065, 136.221）を入力してみてください。`);
+                return;
+            }
+
+            lastSearchCandidates = candidates;
+            selectSearchCandidate(0);
+        } catch (error) {
+            console.error(error);
+            alert("場所の検索中に通信エラーが発生しました。\n詳細: " + error.message);
+        } finally {
+            btn.innerText = "🔍 検索";
+            btn.disabled = false;
+        }
+    }
+
+    function handleLocationSearchEnter(event) {
+        if (event.key === 'Enter') {
+            searchLocation();
+        }
+    }
 
     // --- 2. 状態管理 ---
     let isPlaceMode = false;
@@ -321,6 +573,7 @@
         isPlaceMode = (typeof forceState === 'boolean') ? forceState : !isPlaceMode;
         const btn = document.getElementById('btnPlace');
         if (isPlaceMode) {
+            closeSearchCandidates();
             btn.classList.add('mode-active');
             map.getContainer().style.cursor = 'crosshair';
         } else {
@@ -1106,7 +1359,7 @@
         kml += '<kml xmlns="http://www.opengis.net/kml/2.2">\n';
         kml += '  <Document>\n';
         kml += '    <name>架線計画ルート</name>\n';
-        kml += `    <description>架線計画v0.2 / 水平距離:${s.horizDist.toFixed(0)}m 斜距離:${s.slopeDist.toFixed(0)}m 垂下比:${sagPercent}% 最小地上高:${s.minClearanceVal.toFixed(1)}m</description>\n`;
+        kml += `    <description>架線計画v0.3 / 水平距離:${s.horizDist.toFixed(0)}m 斜距離:${s.slopeDist.toFixed(0)}m 垂下比:${sagPercent}% 最小地上高:${s.minClearanceVal.toFixed(1)}m</description>\n`;
 
         // 再読込用メタデータ
         kml += '    <ExtendedData>\n';
@@ -1244,6 +1497,8 @@
         const file = event.target.files[0];
         if (!file) return;
 
+        closeSearchCandidates();
+
         const reader = new FileReader();
         reader.onload = async function(e) {
             try {
@@ -1308,6 +1563,7 @@
 
     // --- 9. 5m標高色分け機能（ON/OFFトグル） ---
     async function toggleElevationLayer() {
+        closeSearchCandidates();
         const btn = document.getElementById('btnElevation');
         const loading = document.getElementById('loading');
 
@@ -1425,6 +1681,7 @@
 
     // --- 10. A4横高精細切出（林小班図アプリ連携用 Exif付） ---
     async function exportA4() {
+        closeSearchCandidates();
         const btnExport = document.getElementById('btnExport');
         const loading = document.getElementById('loading');
 
@@ -1615,12 +1872,9 @@
 
     // --- ユーティリティ ---
     function changePref() {
+        closeSearchCandidates();
         const val = document.getElementById('prefSelect').value.split(',');
         map.setView([parseFloat(val[0]), parseFloat(val[1])], 14);
-    }
-    function jumpToCoordinates() {
-        const inputVal = document.getElementById('latLonInput').value.replace(/,/g, ' ').trim().split(/\s+/);
-        if (inputVal.length >= 2) map.setView([parseFloat(inputVal[0]), parseFloat(inputVal[1])], 15);
     }
 </script>
 </body>
